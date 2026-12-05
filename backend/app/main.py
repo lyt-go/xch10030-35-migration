@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.routers import ROUTERS
+from app.routers.premium import router as premium_router
 from app.routers.resource import cross_router
 from app.store import store
 
@@ -37,6 +38,9 @@ def overview() -> dict[str, object]:
 
 # 跨模块查询路由，prefix由main.py指定，放在 /api/{module} 之前注册
 app.include_router(cross_router, prefix="/api/cross")
+
+# 保费迁移与年报经费复核路由，固定前缀 /api/premium，同样先于动态路由注册
+app.include_router(premium_router)
 
 # 资源路由含 /api/{module}，必须放在 health / overview / cross 之后注册，
 # 否则固定路径会被动态路径抢先匹配。

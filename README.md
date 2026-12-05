@@ -16,9 +16,14 @@
 │   └── vite.config.ts        dev server 配置（open: false）
 ├── backend/                  FastAPI（Python） 后端
 │   ├── app/routers/resource.py  通用查询/导出/登记/动作接口
+│   ├── app/routers/premium.py   保费迁移与年报经费复核接口
 │   ├── app/services/<key>.py    每个模块独立领域逻辑
+│   ├── app/services/premium_parser.py     混填金额解析(元/万元/中文数字/外币)
+│   ├── app/services/premium_migration.py  迁移凭据、报表、回滚、重算、追溯
 │   ├── app/services/base.py     共享服务骨架
-│   └── app/store.py          内存数据仓库与示例数据
+│   ├── app/store.py          内存数据仓库与示例数据
+│   ├── scripts/demo_premium_migration.py  保费迁移全场景演示
+│   └── tests/test_premium_migration.py    解析器与场景不变式测试
 ├── .gitignore
 └── docker-compose.yml
 ```
@@ -75,3 +80,37 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 保费迁移与年报经费复核
+
+存量保单的保费金额是元、万元和文字混填格式（如 `12.5万元`、`8000元`、`贰万元整`、`3000美元`、
+`约1.8万元`、遗留数值）。迁移流程把混填写法统一成**迁移凭据**，供年报经费复核消费：
+
+- **解析保守**：格式足以确定币种和金额才解析；`约…`、`待报价`、裸数字、裸`万`、裸`$`
+  等不足以确定币种或金额的写法保持「待人工确认」，留给人员核对，绝不猜测。
+- **凭据即快照**：每张凭据冻结原写法、币种和当时采用的金额；核正（含迟到更正）和
+  补进的真实账单只追加记录，不改原保单写法，也不改已归档凭据。
+- **回滚有界**：报表回滚只清理本次编制的明细行，之后补进的真实账单一律保留。
+- **可核实**：同一张报表的合计、采用明细、迁移凭据按同一币种、同期来源核实；
+  审核发布后按历史来源（报表截止时点）重新核算，结果只追加核算记录；
+  两期年报均可逐项追溯到原保单的原写法、币种和当时采用的金额。
+
+接口前缀 `/api/premium`（注册在动态路由 `/api/{module}` 之前）：
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /parse?text=` | 试解析混填金额 |
+| `POST /corrections` / `POST /bills` | 款项核正 / 补录真实账单 |
+| `POST /migrations` | 执行迁移批次，落凭据 |
+| `GET /vouchers` / `GET /bills/{id}/verify` | 凭据列表 / 账单全链核验 |
+| `POST /reports` / `POST /reports/{id}/submit` | 编制报表 / 提交（`simulate_failure` 模拟失败） |
+| `POST /reports/{id}/rollback` / `POST /reports/{id}/recalculate` | 回滚 / 发布后重算 |
+| `GET /reports/{id}` / `trace` / `check` | 合计分列 / 逐项追溯 / 同币种同期来源核实 |
+
+演示与测试（均使用独立临时数据库）：
+
+```bash
+cd backend
+.venv/bin/python scripts/demo_premium_migration.py   # 全场景：旧金额+迟到更正+待核文字迁移、提交失败回滚、两期年报追溯
+.venv/bin/python -m unittest discover tests -v       # 解析器与场景不变式
+```
